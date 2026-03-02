@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>DOTLEAP</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0f0f23; }
+canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+}
+#touch-left, #touch-right, #touch-jump {
+  position: fixed; z-index: 10; opacity: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+#touch-left  { left: 0; bottom: 0; width: 25%; height: 40%; }
+#touch-right { left: 25%; bottom: 0; width: 25%; height: 40%; }
+#touch-jump  { right: 0; bottom: 0; width: 50%; height: 40%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="touch-left"></div>
+<div id="touch-right"></div>
+<div id="touch-jump"></div>
+<script>
+'use strict';
+
+// ============================================================
+// パレット
+// ============================================================
+const PAL = {
+  BG_DARK:    '#0f0f23',
+  BG_MID:     '#1a1a2e',
+  BG_LIGHT:   '#2d2d44',
+  GRAY_DARK:  '#4a4a6a',
+  GRAY_MID:   '#7c7c9e',
+  GRAY_LIGHT: '#b8b8d0',
+  BROWN_DARK: '#5c3a1e',
+  BROWN_MID:  '#8b5e3c',
+  BROWN_LIGHT:'#c49a6c',
+  GREEN_DARK: '#2d5a1e',
+  GREEN_MID:  '#4a8c3c',
+  GREEN_LIGHT:'#7cbe5c',
+  GOLD:       '#e8c840',
+  RED:        '#e85050',
+  BLUE:       '#50a0e8',
+  WHITE:      '#f0f0e8'
+};
+const PALV = Object.values(PAL);
+
+// ============================================================
+// 定数
+// ============================================================
+const W = 320, H = 240;
+const TILE = 16;
+const GRAVITY = 1;
+const JUMP_FORCE = -8;
+const MOVE_SPEED = 2;
+const MAX_FALL = 8;
+const FPS = 60;
+const FRAME_TIME = 1000 / FPS;
+
+// ============================================================
+// Canvas 初期化
+// ============================================================
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+canvas.width = W;
+canvas.height = H;
+ctx.imageSmoothingEnabled = false;
+
+function resize() {
+  const scaleX = Math.floor(window.innerWidth / W) || 1;
+  const scaleY = Math.floor(window.innerHeight / H) || 1;
+  const scale = Math.min(scaleX, scaleY);
+  canvas.style.width = (W * scale) + 'px';
+  canvas.style.height = (H * scale) + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ============================================================
+// ビットマップフォント (5x7)
+// ============================================================
+const FONT_DATA = {};
+const FONT_RAW = {
+  'A':'01110100011000111111100011000110001',
+  'B':'11110100011000111110100011000111110',
+  'C':'01110100011000010000100001000101110',
+  'D':'11100100101000110001100011001011100',
+  'E':'11111100001000011100100001000011111',
+  'F':'11111100001000011100100001000010000',
+  'G':'01110100011000010111100011000101110',
+  'H':'10001100011000111111100011000110001',
+  'I':'11111001000010000100001000010011111',
+  'J':'00111000100001000010000101001001100',
+  'K':'10001100101010011000101001001010001',
+  'L':'10000100001000010000100001000011111',
+  'M':'10001110111010110101100011000110001',
+  'N':'10001110011010110101100111000110001',
+  'O':'01110100011000110001100011000101110',
+  'P':'11110100011000111110100001000010000',
+  'Q':'01110100011000110001101011001001101',
+  'R':'11110100011000111110101001001010001',
+  'S':'01111100001000001110000010000111110',
+  'T':'11111001000010000100001000010000100',
+  'U':'10001100011000110001100011000101110',
+  'V':'10001100011000110001100010101000100',
+  'W':'10001100011000110101101011011110001',
+  'X':'10001100010101000100010101000110001',
+  'Y':'10001100010101000100001000010000100',
+  'Z':'11111000010001000100010001000011111',
+  '0':'01110100011001110101110011000101110',
+  '1':'00100011000010000100001000010011111',
+  '2':'01110100010000100010001000100011111',
+  '3':'01110100010000100110000011000101110',
+  '4':'00010001100101010010111110001000010',
+  '5':'11111100001111000001000011000101110',
+  '6':'00110010001000011110100011000101110',
+  '7':'11111000010001000100010000100001000',
+  '8':'01110100011000101110100011000101110',
+  '9':'01110100011000101111000010001001100',
+  ' ':'00000000000000000000000000000000000',
+  ':':'00000001000000000000000000010000000',
+  '-':'00000000000000011100000000000000000',
+  '!':'00100001000010000100001000000000100',
+  '?':'01110100010000100010001000000000100',
+  '.':'00000000000000000000000000000000100',
+  '/':'00001000010001000100010001000010000',
+  'x':'00000000001000101010001000101000000',
+};
+
+for (const [ch, bits] of Object.entries(FONT_RAW)) {
+  FONT_DATA[ch] = bits.split('').map(Number);
+}
+
+function drawText(text, x, y, color, scale) {
+  scale = scale || 1;
+  ctx.fillStyle = color;
+  for (let i = 0; i < text.length; i++) {
+    const d = FONT_DATA[text[i]];
+    if (!d) continue;
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (d[r * 5 + c]) {
+          ctx.fillRect(x + (i * 6 + c) * scale, y + r * scale, scale, scale);
+        }
+      }
+    }
+  }
+}
+
+function textWidth(text, scale) {
+  scale = scale || 1;
+  return text.length * 6 * scale - scale;
+}
+
+// ============================================================
+// スプライト描画
+// ============================================================
+function drawSprite(sprite, x, y, palMap, flip) {
+  ctx.save();
+  if (flip) {
+    ctx.translate(Math.floor(x) + sprite[0].length, Math.floor(y));
+    ctx.scale(-1, 1);
+    x = 0; y = 0;
+  } else {
+    x = Math.floor(x);
+    y = Math.floor(y);
+  }
+  for (let r = 0; r < sprite.length; r++) {
+    for (let c = 0; c < sprite[r].length; c++) {
+      const idx = sprite[r][c];
+      if (idx === 0) continue;
+      ctx.fillStyle = palMap[idx];
+      ctx.fillRect(x + c, y + r, 1, 1);
+    }
+  }
+  ctx.restore();
+}
+
+// ============================================================
+// プレイヤースプライト (16x16)
+// ============================================================
+const P_PAL = {
+  1: PAL.BLUE,       // 帽子・靴
+  2: PAL.WHITE,      // 顔
+  3: PAL.RED,        // 服
+  4: PAL.BROWN_MID,  // ベルト
+  5: PAL.BROWN_DARK, // 靴底
+  6: PAL.BG_DARK,    // 目
+  7: PAL.GOLD,       // バックル
+  8: PAL.GRAY_LIGHT, // ハイライト
+};
+
+const SPR_IDLE_0 = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,3,3,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,3,3,0,0,0,0,0],
+  [0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0],
+  [0,0,0,5,5,5,0,0,0,5,5,5,0,0,0,0],
+];
+
+const SPR_IDLE_1 = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,3,3,0,0,0,0,0],
+  [0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0],
+  [0,0,0,5,5,5,0,0,0,5,5,5,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+const SPR_RUN_0 = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,0,0,3,3,0,3,3,0,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,0,3,0,0,0,0,0],
+  [0,0,0,5,5,5,0,0,0,1,1,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,5,5,5,0,0,0,0],
+];
+
+const SPR_RUN_1 = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,3,3,0,0,0,0,0],
+  [0,0,0,3,0,0,0,0,3,3,0,0,0,0,0,0],
+  [0,0,1,1,0,0,0,5,5,5,0,0,0,0,0,0],
+  [0,5,5,5,0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+const SPR_JUMP = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,8,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,3,0,3,3,3,3,3,3,3,0,3,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,0,3,3,0,0,0,3,3,0,0,0,0,0],
+  [0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0],
+  [0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0],
+  [0,0,0,5,5,0,0,0,0,0,5,5,0,0,0,0],
+];
+
+const SPR_FALL = [
+  [0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0],
+  [0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0],
+  [0,0,0,0,1,8,1,1,1,8,1,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,2,6,2,2,2,6,2,0,0,0,0,0],
+  [0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0],
+  [0,0,0,0,0,2,2,2,2,2,0,0,0,0,0,0],
+  [0,0,3,0,3,3,3,3,3,3,3,0,3,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,3,3,3,3,3,3,3,3,3,0,0,0,0],
+  [0,0,0,0,4,4,4,7,4,4,4,0,0,0,0,0],
+  [0,0,0,0,3,3,3,3,3,3,3,0,0,0,0,0],
+  [0,0,0,3,3,0,0,0,0,0,3,3,0,0,0,0],
+  [0,0,0,1,1,0,0,0,0,0,1,1,0,0,0,0],
+  [0,0,5,5,5,0,0,0,0,0,5,5,5,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+const ANIM_IDLE = [SPR_IDLE_0, SPR_IDLE_1];
+const ANIM_RUN  = [SPR_RUN_0, SPR_RUN_1];
+
+// ============================================================
+// コインスプライト (8x8)
+// ============================================================
+const COIN_PAL = { 1: PAL.GOLD, 2: PAL.BROWN_LIGHT, 3: PAL.WHITE };
+const SPR_COIN_0 = [
+  [0,0,1,1,1,1,0,0],
+  [0,1,2,1,1,3,1,0],
+  [1,2,1,1,1,1,3,1],
+  [1,2,1,1,1,1,3,1],
+  [1,2,1,1,1,1,3,1],
+  [1,2,1,1,1,1,3,1],
+  [0,1,2,1,1,3,1,0],
+  [0,0,1,1,1,1,0,0],
+];
+const SPR_COIN_1 = [
+  [0,0,0,1,1,0,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,1,2,3,1,0,0],
+  [0,0,0,1,1,0,0,0],
+];
+const ANIM_COIN = [SPR_COIN_0, SPR_COIN_0, SPR_COIN_1, SPR_COIN_1];
+
+// ============================================================
+// ゴールフラグスプライト (16x16)
+// ============================================================
+const FLAG_PAL = { 1: PAL.GRAY_LIGHT, 2: PAL.RED, 3: PAL.WHITE, 4: PAL.BROWN_MID };
+const SPR_FLAG = [
+  [0,0,1,2,2,2,2,2,0,0,0,0,0,0,0,0],
+  [0,0,1,2,3,3,2,2,0,0,0,0,0,0,0,0],
+  [0,0,1,2,3,3,2,2,0,0,0,0,0,0,0,0],
+  [0,0,1,2,2,2,2,2,0,0,0,0,0,0,0,0],
+  [0,0,1,2,2,2,2,2,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,4,1,4,0,0,0,0,0,0,0,0,0,0,0,0],
+  [4,4,1,4,4,0,0,0,0,0,0,0,0,0,0,0],
+  [4,4,4,4,4,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// ============================================================
+// タイルマップ
+// ============================================================
+// 0=空, 1=地面, 2=プラットフォーム(上からのみ), 3=コイン, 4=ゴール, 5=壁
+const LEVEL = [
+  // 20行 x 60列 = 960x320ピクセル
+  '000000000000000000000000000000000000000000000000000000000000',
+  '000000000000000000000000000000000000000000000000000000000000',
+  '000000000000000000000000000000000000000000000000000004000000',
+  '000000000000000000000300000000000030000000000000001111100000',
+  '000000000000000000011111000000001111100000300000000000000000',
+  '000000000000030000000000000000000000000001110000000000000000',
+  '000000000000111000000000000000000000000000000000000000000000',
+  '000000300000000000000000003000000000000000000003000000000000',
+  '000002220000000000000000021200000022200000000021100000000000',
+  '000000000000000000000000000000000000000000000000000000000000',
+  '000000000000000030000000000000000000003000000000000000000000',
+  '000000000000000111100000000002200000011100000000000000000000',
+  '000000000000000000000003000000000000000000000000000000000000',
+  '000000000000000000000011100000000000000000000000300000000000',
+  '000000000000000000000000000000000000000002200001110000000000',
+  '111111111111000000000000000000000011100000000000000000000000',
+  '555555555555000000000000001110000000000000000000000000001100',
+  '555555555555001110000000000000000000000000000011000000001155',
+  '555555555555000000000110000000000000001100000055000000001155',
+  '555555555555111111111111111111111111111111111111111111111155',
+];
+
+let levelData = [];
+let coins = [];
+let goalX = 0, goalY = 0;
+
+function parseLevel() {
+  levelData = [];
+  coins = [];
+  for (let r = 0; r < LEVEL.length; r++) {
+    const row = [];
+    for (let c = 0; c < LEVEL[r].length; c++) {
+      const v = parseInt(LEVEL[r][c]);
+      if (v === 3) {
+        coins.push({ x: c * TILE + 4, y: r * TILE + 4, alive: true });
+        row.push(0);
+      } else if (v === 4) {
+        goalX = c * TILE;
+        goalY = r * TILE;
+        row.push(0);
+      } else {
+        row.push(v);
+      }
+    }
+    levelData.push(row);
+  }
+}
+
+const MAP_ROWS = LEVEL.length;
+const MAP_COLS = LEVEL[0].length;
+const MAP_W = MAP_COLS * TILE;
+const MAP_H = MAP_ROWS * TILE;
+
+// ============================================================
+// 入力管理
+// ============================================================
+const keys = {};
+const GAME_KEYS = new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyA','KeyD','KeyW','KeyZ','KeyX','Space','Enter']);
+window.addEventListener('keydown', e => { keys[e.code] = true; if (GAME_KEYS.has(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// タッチ
+const touch = { left: false, right: false, jump: false };
+function bindTouch(id, field) {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); touch[field] = true; }, { passive: false });
+  el.addEventListener('touchend', e => { touch[field] = false; });
+  el.addEventListener('touchcancel', e => { touch[field] = false; });
+}
+bindTouch('touch-left', 'left');
+bindTouch('touch-right', 'right');
+bindTouch('touch-jump', 'jump');
+
+function inputLeft() { return keys['ArrowLeft'] || keys['KeyA'] || touch.left; }
+function inputRight() { return keys['ArrowRight'] || keys['KeyD'] || touch.right; }
+function inputJump() { return keys['ArrowUp'] || keys['KeyZ'] || keys['Space'] || touch.jump; }
+function inputAction() { return keys['KeyX'] || keys['Enter'] || keys['KeyZ'] || keys['Space'] || touch.jump; }
+
+// ============================================================
+// 画面シェイク
+// ============================================================
+let shakeFrames = 0, shakeIntensity = 0;
+function startShake(frames, intensity) {
+  shakeFrames = frames;
+  shakeIntensity = intensity;
+}
+function updateShake() {
+  if (shakeFrames > 0) shakeFrames--;
+}
+function getShakeOffset() {
+  if (shakeFrames <= 0) return { x: 0, y: 0 };
+  return {
+    x: (Math.random() > 0.5 ? 1 : -1) * Math.floor(Math.random() * (shakeIntensity + 1)),
+    y: (Math.random() > 0.5 ? 1 : -1) * Math.floor(Math.random() * (shakeIntensity + 1))
+  };
+}
+
+// ============================================================
+// パーティクル
+// ============================================================
+const particles = [];
+function spawnParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: x, y: y,
+      vx: Math.floor(Math.random() * 5) - 2,
+      vy: -Math.floor(Math.random() * 4) - 1,
+      life: 15 + Math.floor(Math.random() * 10),
+      color: color
+    });
+  }
+}
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 1;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+function drawParticles(cx, cy) {
+  for (const p of particles) {
+    ctx.fillStyle = p.color;
+    ctx.fillRect(Math.floor(p.x) - cx, Math.floor(p.y) - cy, 2, 2);
+  }
+}
+
+// ============================================================
+// パレットフェード
+// ============================================================
+let fadeProgress = 0; // 0=表示, 1=真っ暗
+let fadeDir = 0;      // 1=暗くなる, -1=明るくなる, 0=停止
+let fadeCallback = null;
+
+function startFadeOut(cb) {
+  fadeProgress = 0;
+  fadeDir = 1;
+  fadeCallback = cb || null;
+}
+function startFadeIn() {
+  fadeProgress = 1;
+  fadeDir = -1;
+  fadeCallback = null;
+}
+function updateFade() {
+  if (fadeDir === 0) return;
+  fadeProgress += fadeDir * 0.05;
+  if (fadeProgress >= 1) {
+    fadeProgress = 1;
+    fadeDir = 0;
+    if (fadeCallback) { fadeCallback(); fadeCallback = null; }
+  }
+  if (fadeProgress <= 0) {
+    fadeProgress = 0;
+    fadeDir = 0;
+  }
+}
+function drawFade() {
+  if (fadeProgress <= 0) return;
+  const tileSize = 8;
+  ctx.fillStyle = PAL.BG_DARK;
+  for (let y = 0; y < H; y += tileSize) {
+    for (let x = 0; x < W; x += tileSize) {
+      const hash = ((x * 7 + y * 13 + x * y) % 97) / 97;
+      if (hash < fadeProgress) {
+        ctx.fillRect(x, y, tileSize, tileSize);
+      }
+    }
+  }
+}
+
+// ============================================================
+// プレイヤー状態
+// ============================================================
+let player = {};
+function resetPlayer() {
+  player = {
+    x: 200, y: MAP_H - 48,
+    vx: 0, vy: 0,
+    onGround: false,
+    facing: 1,  // 1=右, -1=左
+    frame: 0,
+    animTimer: 0,
+    coinCount: 0,
+    dead: false,
+    won: false
+  };
+}
+
+// ============================================================
+// カメラ
+// ============================================================
+let camX = 0, camY = 0;
+const DEAD_ZONE_X = 40;
+const DEAD_ZONE_Y = 30;
+
+function updateCamera() {
+  const px = player.x + 8;
+  const py = player.y + 8;
+  const screenCenterX = camX + W / 2;
+  const screenCenterY = camY + H / 2;
+
+  if (px - screenCenterX > DEAD_ZONE_X) camX = px - W / 2 - DEAD_ZONE_X;
+  if (px - screenCenterX < -DEAD_ZONE_X) camX = px - W / 2 + DEAD_ZONE_X;
+  if (py - screenCenterY > DEAD_ZONE_Y) camY = py - H / 2 - DEAD_ZONE_Y;
+  if (py - screenCenterY < -DEAD_ZONE_Y) camY = py - H / 2 + DEAD_ZONE_Y;
+
+  // クランプ
+  camX = Math.max(0, Math.min(MAP_W - W, Math.floor(camX)));
+  camY = Math.max(0, Math.min(MAP_H - H, Math.floor(camY)));
+}
+
+// ============================================================
+// 衝突判定
+// ============================================================
+function getTile(col, row) {
+  if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return 1;
+  return levelData[row][col];
+}
+
+function isSolid(col, row) {
+  const t = getTile(col, row);
+  return t === 1 || t === 5;
+}
+
+function isPlatform(col, row) {
+  return getTile(col, row) === 2;
+}
+
+// ============================================================
+// プレイヤー更新
+// ============================================================
+function updatePlayer() {
+  if (player.dead || player.won) return;
+
+  // 水平入力
+  if (inputLeft()) {
+    player.vx = -MOVE_SPEED;
+    player.facing = -1;
+  } else if (inputRight()) {
+    player.vx = MOVE_SPEED;
+    player.facing = 1;
+  } else {
+    player.vx = 0;
+  }
+
+  // ジャンプ
+  if (inputJump() && player.onGround) {
+    player.vy = JUMP_FORCE;
+    player.onGround = false;
+  }
+
+  // 重力
+  player.vy += GRAVITY;
+  if (player.vy > MAX_FALL) player.vy = MAX_FALL;
+
+  // 水平移動 + 衝突
+  player.x += player.vx;
+  const pw = 10, ph = 16; // 当たり判定サイズ
+  const px = player.x + 3; // オフセット（スプライトの中心寄り）
+
+  // 左壁衝突
+  if (player.vx < 0) {
+    const col = Math.floor(px / TILE);
+    const rowTop = Math.floor(player.y / TILE);
+    const rowBot = Math.floor((player.y + ph - 1) / TILE);
+    for (let r = rowTop; r <= rowBot; r++) {
+      if (isSolid(col, r)) {
+        player.x = (col + 1) * TILE - 3;
+        player.vx = 0;
+        break;
+      }
+    }
+  }
+  // 右壁衝突
+  if (player.vx > 0) {
+    const col = Math.floor((px + pw - 1) / TILE);
+    const rowTop = Math.floor(player.y / TILE);
+    const rowBot = Math.floor((player.y + ph - 1) / TILE);
+    for (let r = rowTop; r <= rowBot; r++) {
+      if (isSolid(col, r)) {
+        player.x = col * TILE - pw - 3;
+        player.vx = 0;
+        break;
+      }
+    }
+  }
+
+  // 垂直移動 + 衝突
+  const oldY = player.y;
+  player.y += player.vy;
+  player.onGround = false;
+
+  // 床衝突
+  if (player.vy >= 0) {
+    const rowBot = Math.floor((player.y + ph - 1) / TILE);
+    const colL = Math.floor((player.x + 3) / TILE);
+    const colR = Math.floor((player.x + 3 + pw - 1) / TILE);
+    for (let c = colL; c <= colR; c++) {
+      if (isSolid(c, rowBot)) {
+        player.y = rowBot * TILE - ph;
+        player.vy = 0;
+        player.onGround = true;
+        if (Math.floor((oldY + ph - 1) / TILE) !== rowBot) {
+          startShake(3, 1);
+        }
+        break;
+      }
+      // プラットフォーム: 上からのみ乗れる
+      if (isPlatform(c, rowBot) && oldY + ph - 1 < rowBot * TILE) {
+        player.y = rowBot * TILE - ph;
+        player.vy = 0;
+        player.onGround = true;
+        break;
+      }
+    }
+  }
+
+  // 天井衝突
+  if (player.vy < 0) {
+    const rowTop = Math.floor(player.y / TILE);
+    const colL = Math.floor((player.x + 3) / TILE);
+    const colR = Math.floor((player.x + 3 + pw - 1) / TILE);
+    for (let c = colL; c <= colR; c++) {
+      if (isSolid(c, rowTop)) {
+        player.y = (rowTop + 1) * TILE;
+        player.vy = 0;
+        break;
+      }
+    }
+  }
+
+  // 落下死
+  if (player.y > MAP_H + 32) {
+    player.dead = true;
+  }
+
+  // コイン収集
+  for (const coin of coins) {
+    if (!coin.alive) continue;
+    const dx = (player.x + 8) - (coin.x + 4);
+    const dy = (player.y + 8) - (coin.y + 4);
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+      coin.alive = false;
+      player.coinCount++;
+      spawnParticles(coin.x + 4, coin.y + 4, PAL.GOLD, 8);
+      spawnParticles(coin.x + 4, coin.y + 4, PAL.WHITE, 4);
+    }
+  }
+
+  // ゴール判定
+  const dx = (player.x + 8) - (goalX + 8);
+  const dy = (player.y + 8) - (goalY + 8);
+  if (Math.abs(dx) < 16 && Math.abs(dy) < 16) {
+    player.won = true;
+    spawnParticles(goalX + 8, goalY + 8, PAL.GOLD, 12);
+    spawnParticles(goalX + 8, goalY + 8, PAL.RED, 8);
+    spawnParticles(goalX + 8, goalY + 8, PAL.BLUE, 8);
+  }
+
+  // アニメーション
+  player.animTimer++;
+  if (player.vx !== 0 && player.onGround) {
+    if (player.animTimer % 8 === 0) player.frame = (player.frame + 1) % 2;
+  } else if (player.onGround) {
+    if (player.animTimer % 30 === 0) player.frame = (player.frame + 1) % 2;
+  }
+}
+
+// ============================================================
+// 描画
+// ============================================================
+function drawBg() {
+  ctx.fillStyle = PAL.BG_MID;
+  ctx.fillRect(0, 0, W, H);
+
+  // 遠景の山（パララックス）
+  const parX = Math.floor(camX * 0.3);
+  ctx.fillStyle = PAL.BG_LIGHT;
+  for (let i = 0; i < 8; i++) {
+    const bx = i * 80 - (parX % 80);
+    const bh = 30 + (i * 17 % 40);
+    // 三角形の山
+    for (let row = 0; row < bh; row++) {
+      const halfW = Math.floor((bh - row) * 0.8);
+      ctx.fillRect(bx + 40 - halfW, H - 80 - bh + row, halfW * 2, 1);
+    }
+  }
+
+  // 中景の丘（パララックス）
+  const parX2 = Math.floor(camX * 0.5);
+  ctx.fillStyle = PAL.GREEN_DARK;
+  for (let i = 0; i < 10; i++) {
+    const bx = i * 60 - (parX2 % 60);
+    const bh = 15 + (i * 11 % 20);
+    for (let row = 0; row < bh; row++) {
+      const halfW = Math.floor((bh - row) * 1.2);
+      ctx.fillRect(bx + 30 - halfW, H - 50 - bh + row, halfW * 2, 1);
+    }
+  }
+}
+
+function drawTiles() {
+  const startCol = Math.floor(camX / TILE);
+  const endCol = Math.min(MAP_COLS - 1, Math.floor((camX + W) / TILE) + 1);
+  const startRow = Math.floor(camY / TILE);
+  const endRow = Math.min(MAP_ROWS - 1, Math.floor((camY + H) / TILE) + 1);
+
+  for (let r = startRow; r <= endRow; r++) {
+    for (let c = startCol; c <= endCol; c++) {
+      const t = levelData[r][c];
+      const sx = c * TILE - camX;
+      const sy = r * TILE - camY;
+      if (t === 1) {
+        // 地面
+        const isTop = r === 0 || levelData[r - 1][c] === 0 || levelData[r - 1][c] === 2 || levelData[r - 1][c] === 3;
+        if (isTop) {
+          ctx.fillStyle = PAL.GREEN_MID;
+          ctx.fillRect(sx, sy, TILE, 4);
+          ctx.fillStyle = PAL.GREEN_LIGHT;
+          ctx.fillRect(sx, sy, TILE, 2);
+          ctx.fillStyle = PAL.BROWN_MID;
+          ctx.fillRect(sx, sy + 4, TILE, TILE - 4);
+          ctx.fillStyle = PAL.BROWN_DARK;
+          // ドット模様
+          for (let dy = 6; dy < TILE; dy += 4) {
+            for (let dx = ((dy / 4) % 2) * 4; dx < TILE; dx += 8) {
+              ctx.fillRect(sx + dx + 1, sy + dy, 2, 2);
+            }
+          }
+        } else {
+          ctx.fillStyle = PAL.BROWN_MID;
+          ctx.fillRect(sx, sy, TILE, TILE);
+          ctx.fillStyle = PAL.BROWN_DARK;
+          for (let dy = 2; dy < TILE; dy += 4) {
+            for (let dx = ((dy / 4) % 2) * 4; dx < TILE; dx += 8) {
+              ctx.fillRect(sx + dx + 1, sy + dy, 2, 2);
+            }
+          }
+        }
+      } else if (t === 2) {
+        // プラットフォーム
+        ctx.fillStyle = PAL.BROWN_LIGHT;
+        ctx.fillRect(sx, sy, TILE, 4);
+        ctx.fillStyle = PAL.BROWN_MID;
+        ctx.fillRect(sx, sy + 4, TILE, 4);
+        // 支え柱風ドット
+        ctx.fillStyle = PAL.BROWN_DARK;
+        ctx.fillRect(sx + 2, sy + 4, 2, 4);
+        ctx.fillRect(sx + TILE - 4, sy + 4, 2, 4);
+      } else if (t === 5) {
+        // 壁
+        ctx.fillStyle = PAL.GRAY_DARK;
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = PAL.BG_LIGHT;
+        // レンガ模様
+        for (let dy = 0; dy < TILE; dy += 8) {
+          const off = (dy / 8) % 2 === 0 ? 0 : 4;
+          for (let dx = off; dx < TILE; dx += 8) {
+            ctx.fillRect(sx + dx, sy + dy, 7, 7);
+          }
+          ctx.fillStyle = PAL.GRAY_DARK;
+          for (let dx = 0; dx < TILE; dx += 8) {
+            ctx.fillRect(sx + dx + 7, sy + dy, 1, 8);
+          }
+          ctx.fillRect(sx, sy + dy + 7, TILE, 1);
+          ctx.fillStyle = PAL.BG_LIGHT;
+        }
+      }
+    }
+  }
+}
+
+function drawCoins() {
+  const coinFrame = Math.floor(frameCount / 10) % ANIM_COIN.length;
+  for (const coin of coins) {
+    if (!coin.alive) continue;
+    const sx = coin.x - camX;
+    const sy = coin.y - camY;
+    if (sx < -8 || sx > W + 8 || sy < -8 || sy > H + 8) continue;
+    drawSprite(ANIM_COIN[coinFrame], Math.floor(sx), Math.floor(sy), COIN_PAL, false);
+  }
+}
+
+function drawGoal() {
+  const sx = goalX - camX;
+  const sy = goalY - camY;
+  if (sx < -16 || sx > W + 16) return;
+  drawSprite(SPR_FLAG, Math.floor(sx), Math.floor(sy), FLAG_PAL, false);
+}
+
+function drawPlayer() {
+  let spr;
+  if (!player.onGround && player.vy < 0) {
+    spr = SPR_JUMP;
+  } else if (!player.onGround && player.vy > 0) {
+    spr = SPR_FALL;
+  } else if (player.vx !== 0) {
+    spr = ANIM_RUN[player.frame];
+  } else {
+    spr = ANIM_IDLE[player.frame];
+  }
+  const sx = Math.floor(player.x - camX);
+  const sy = Math.floor(player.y - camY);
+  drawSprite(spr, sx, sy, P_PAL, player.facing < 0);
+}
+
+function drawUI() {
+  // コイン表示
+  drawSprite(SPR_COIN_0, 4, 4, COIN_PAL, false);
+  drawText('x' + player.coinCount, 14, 4, PAL.WHITE, 1);
+}
+
+// ============================================================
+// シーン管理
+// ============================================================
+let scene = 'title';
+let frameCount = 0;
+let resultTimer = 0;
+
+// タイトル画面
+function updateTitle() {
+  if (inputAction()) {
+    startFadeOut(() => {
+      scene = 'game';
+      parseLevel();
+      resetPlayer();
+      camX = 0;
+      camY = MAP_H - H;
+      startFadeIn();
+    });
+  }
+}
+
+function drawTitle() {
+  ctx.fillStyle = PAL.BG_DARK;
+  ctx.fillRect(0, 0, W, H);
+
+  // 市松模様背景
+  ctx.fillStyle = PAL.BG_MID;
+  for (let y = 0; y < H; y += 8) {
+    for (let x = 0; x < W; x += 8) {
+      if (((x / 8 + y / 8) % 2) === 0) {
+        ctx.fillRect(x, y, 8, 8);
+      }
+    }
+  }
+
+  // ロゴ
+  const logoText = 'DOTLEAP';
+  const logoScale = 4;
+  const logoW = textWidth(logoText, logoScale);
+  const logoX = Math.floor((W - logoW) / 2);
+  const logoY = 60;
+
+  // ロゴ影
+  drawText(logoText, logoX + 2, logoY + 2, PAL.BG_DARK, logoScale);
+  // ロゴ本体
+  drawText(logoText, logoX, logoY, PAL.GOLD, logoScale);
+
+  // サブテキスト
+  const subText = 'PIXEL PLATFORMER';
+  const subW = textWidth(subText, 1);
+  drawText(subText, Math.floor((W - subW) / 2), logoY + 40, PAL.GRAY_MID, 1);
+
+  // PRESS START 点滅 (40フレーム周期)
+  if (Math.floor(frameCount / 20) % 2 === 0) {
+    const startText = 'PRESS START';
+    const sw = textWidth(startText, 2);
+    drawText(startText, Math.floor((W - sw) / 2), 160, PAL.WHITE, 2);
+  }
+
+  // コントロール説明
+  const helpText1 = 'ARROWS/WASD:MOVE  Z/SPACE:JUMP';
+  drawText(helpText1, Math.floor((W - textWidth(helpText1, 1)) / 2), 210, PAL.GRAY_DARK, 1);
+}
+
+// ゲーム画面
+function updateGame() {
+  if (player.won) {
+    resultTimer++;
+    if (resultTimer > 60 && inputAction()) {
+      startFadeOut(() => {
+        scene = 'title';
+        resultTimer = 0;
+        startFadeIn();
+      });
+    }
+    updateParticles();
+    return;
+  }
+  if (player.dead) {
+    resultTimer++;
+    if (resultTimer > 30 && inputAction()) {
+      startFadeOut(() => {
+        parseLevel();
+        resetPlayer();
+        camX = 0;
+        camY = MAP_H - H;
+        resultTimer = 0;
+        startFadeIn();
+      });
+    }
+    return;
+  }
+  updatePlayer();
+  updateCamera();
+  updateShake();
+  updateParticles();
+}
+
+function drawGame() {
+  const shake = getShakeOffset();
+
+  ctx.save();
+  ctx.translate(shake.x, shake.y);
+
+  drawBg();
+  drawTiles();
+  drawGoal();
+  drawCoins();
+  drawPlayer();
+  drawParticles(camX, camY);
+
+  ctx.restore();
+
+  drawUI();
+
+  // クリア画面
+  if (player.won) {
+    // 背景パネル
+    ctx.fillStyle = PAL.BG_DARK;
+    ctx.fillRect(60, 70, 200, 100);
+    ctx.fillStyle = PAL.GRAY_DARK;
+    ctx.fillRect(60, 70, 200, 1);
+    ctx.fillRect(60, 169, 200, 1);
+    ctx.fillRect(60, 70, 1, 100);
+    ctx.fillRect(259, 70, 1, 100);
+
+    const clearText = 'STAGE CLEAR!';
+    const cw = textWidth(clearText, 2);
+    drawText(clearText, Math.floor((W - cw) / 2), 85, PAL.GOLD, 2);
+
+    const coinText = 'COINS: ' + player.coinCount + '/' + coins.length;
+    const coinW = textWidth(coinText, 1);
+    drawText(coinText, Math.floor((W - coinW) / 2), 115, PAL.WHITE, 1);
+
+    if (resultTimer > 60 && Math.floor(frameCount / 20) % 2 === 0) {
+      const retText = 'PRESS START';
+      const rw = textWidth(retText, 1);
+      drawText(retText, Math.floor((W - rw) / 2), 145, PAL.GRAY_LIGHT, 1);
+    }
+  }
+
+  // ゲームオーバー画面
+  if (player.dead) {
+    ctx.fillStyle = PAL.BG_DARK;
+    ctx.fillRect(80, 90, 160, 60);
+    ctx.fillStyle = PAL.RED;
+    ctx.fillRect(80, 90, 160, 1);
+    ctx.fillRect(80, 149, 160, 1);
+    ctx.fillRect(80, 90, 1, 60);
+    ctx.fillRect(239, 90, 1, 60);
+
+    const goText = 'GAME OVER';
+    const gow = textWidth(goText, 2);
+    drawText(goText, Math.floor((W - gow) / 2), 100, PAL.RED, 2);
+
+    if (resultTimer > 30 && Math.floor(frameCount / 20) % 2 === 0) {
+      const retText = 'PRESS START';
+      const rw = textWidth(retText, 1);
+      drawText(retText, Math.floor((W - rw) / 2), 130, PAL.GRAY_LIGHT, 1);
+    }
+  }
+}
+
+// ============================================================
+// メインループ
+// ============================================================
+let lastTime = 0;
+let accumulator = 0;
+
+function gameLoop(timestamp) {
+  requestAnimationFrame(gameLoop);
+
+  if (lastTime === 0) { lastTime = timestamp; return; }
+  const delta = timestamp - lastTime;
+  lastTime = timestamp;
+  accumulator += delta;
+
+  // 固定タイムステップ（タブ復帰時のスパイラル防止）
+  if (accumulator > FRAME_TIME * 5) accumulator = FRAME_TIME * 5;
+  while (accumulator >= FRAME_TIME) {
+    frameCount++;
+    updateFade();
+
+    if (scene === 'title') updateTitle();
+    else if (scene === 'game') updateGame();
+
+    accumulator -= FRAME_TIME;
+  }
+
+  // 描画
+  ctx.clearRect(0, 0, W, H);
+  if (scene === 'title') drawTitle();
+  else if (scene === 'game') drawGame();
+  drawFade();
+}
+
+requestAnimationFrame(gameLoop);
+
+</script>
+</body>
+</html>
